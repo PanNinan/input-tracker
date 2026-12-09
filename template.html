@@ -1,0 +1,729 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>输入统计 · input-tracker</title>
+<link rel="icon" href="data:,">
+<script src="echarts.min.js"></script>
+<script>
+  /* 在 CSS 变量切换前确定主题,避免首屏闪色 */
+  document.documentElement.setAttribute('data-theme',
+    localStorage.getItem('it-theme') ||
+    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+</script>
+<style>
+  :root {
+    color-scheme: light;
+    --surface: #ffffff;
+    --plane: #f9f9f9;
+    --ink: #191919;
+    --ink2: #666666;
+    --grid: #e7e7e7;
+    --axis: #c2c2c2;
+    --border: rgba(11, 11, 11, 0.10);
+    --wash: #f2f2f2;
+    --wash2: #ececec;
+    --rowhover: #f7f7f7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --surface: #191919;
+      --plane: #0b0b0b;
+      --ink: #efefef;
+      --ink2: #9c9c9c;
+      --grid: #303030;
+      --axis: #474747;
+      --border: rgba(255, 255, 255, 0.10);
+      --wash: #242424;
+      --wash2: #2a2a2a;
+      --rowhover: #202020;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface: #191919;
+    --plane: #0b0b0b;
+    --ink: #efefef;
+    --ink2: #9c9c9c;
+    --grid: #303030;
+    --axis: #474747;
+    --border: rgba(255, 255, 255, 0.10);
+    --wash: #242424;
+    --wash2: #2a2a2a;
+    --rowhover: #202020;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--plane);
+    color: var(--ink);
+    font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  .page { max-width: 1120px; margin: 0 auto; padding: 28px 20px 48px; }
+  .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .page-head h1 { font-size: 22px; margin: 0; }
+  .sub { color: var(--ink2); font-size: 13px; margin: 4px 0 0; }
+  .ghost-btn {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    color: var(--ink2); font-size: 12px; padding: 5px 12px; cursor: pointer;
+  }
+  .ghost-btn:hover { background: var(--wash); }
+
+  .banner {
+    margin: 16px 0 0; padding: 10px 14px; font-size: 13px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  }
+
+  /* 筛选行:时间范围,作用于下方全部内容 */
+  .filter-row { display: flex; gap: 8px; margin: 20px 0 14px; }
+  .filter-row button {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    color: var(--ink2); font-size: 13px; padding: 6px 14px; cursor: pointer;
+  }
+  .filter-row button:hover { background: var(--wash); }
+  .filter-row button[aria-pressed="true"] {
+    color: var(--ink); font-weight: 600; border-color: var(--ink);
+  }
+
+  /* KPI 瓦片 */
+  .kpi-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 12px; }
+  .tile {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px 16px;
+  }
+  .tile-label { font-size: 12px; color: var(--ink2); }
+  .tile-value { font-size: 26px; font-weight: 600; margin-top: 2px; }
+  .tile-sub { font-size: 12px; color: var(--ink2); margin-top: 2px; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px;
+  }
+  .card h2 { font-size: 15px; margin: 0; }
+  .card-sub { font-size: 12px; color: var(--ink2); margin: 2px 0 8px; }
+  .card.wide { grid-column: 1 / -1; }
+  .chart { height: 240px; }
+
+  details { margin-top: 8px; }
+  summary { font-size: 12px; color: var(--ink2); cursor: pointer; }
+  summary:hover { color: var(--ink); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+  th {
+    color: var(--ink2); font-weight: 500; text-align: left;
+    padding: 6px 8px; border-bottom: 1px solid var(--grid); font-size: 12px;
+  }
+  td { padding: 6px 8px; border-bottom: 1px solid var(--grid); }
+  th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr:hover { background: var(--rowhover); }
+
+  .tabs { display: flex; gap: 6px; margin: 10px 0 2px; }
+  .tabs button {
+    background: none; border: none; border-radius: 6px;
+    color: var(--ink2); font-size: 13px; padding: 4px 12px; cursor: pointer;
+  }
+  .tabs button:hover { background: var(--wash); }
+  .tabs button[aria-pressed="true"] { background: var(--wash2); color: var(--ink); font-weight: 600; }
+
+  .page-foot { color: var(--ink2); font-size: 12px; margin-top: 24px; }
+  .page-foot .note { margin-top: 2px; }
+
+  /* 键盘热力图 */
+  #chart-kbd { margin-top: 4px; }
+  .kbd-wrap { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+  .kbd-board {
+    flex: 1 1 560px; min-width: 340px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .kbd-side { flex: 0 0 140px; display: flex; flex-direction: column; gap: 4px; }
+  .kbd-row { display: flex; gap: 4px; }
+  .key {
+    flex-grow: var(--w, 1); flex-basis: 0; min-width: 0;
+    height: 42px; border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; white-space: nowrap; overflow: hidden;
+    background: var(--surface); border: 1px solid var(--border);
+    color: var(--ink2);
+  }
+  .key.filled { border: none; }
+  .key.spacer { visibility: hidden; }
+  .kbd-legend {
+    display: flex; align-items: center; gap: 6px; margin-top: 12px;
+    font-size: 12px; color: var(--ink2); flex-wrap: wrap;
+  }
+  .kbd-legend .sw { width: 20px; height: 12px; border-radius: 3px; }
+  .kbd-note { font-size: 12px; color: var(--ink2); margin-top: 6px; }
+
+  @media (max-width: 900px) {
+    .grid { grid-template-columns: 1fr; }
+    .kpi-row { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="page-head">
+    <div>
+      <h1>输入统计</h1>
+      <p class="sub" id="meta-line"></p>
+    </div>
+    <button type="button" id="theme-toggle" class="ghost-btn" title="切换深浅色主题"></button>
+  </header>
+
+  <div class="banner" id="no-echarts" hidden>
+    未找到 <code>echarts.min.js</code> — 请把它和本文件放在同一目录后重新生成报表。
+  </div>
+
+  <nav class="filter-row" id="range-row" aria-label="时间范围"></nav>
+
+  <section class="kpi-row" id="kpi-row" aria-label="汇总指标"></section>
+
+  <section class="grid">
+    <article class="card">
+      <h2>每日按键</h2>
+      <p class="card-sub">所选范围内每天的总按键次数</p>
+      <div class="chart" id="chart-trend-keys"></div>
+    </article>
+
+    <article class="card">
+      <h2>每日鼠标点击</h2>
+      <p class="card-sub">所选范围内每天的鼠标点击次数(左键 + 右键 + 中键)</p>
+      <div class="chart" id="chart-trend-clicks"></div>
+    </article>
+
+    <article class="card">
+      <h2 id="keys-title">按键 Top 20</h2>
+      <p class="card-sub">所选范围内按下次数最多的键(不记录输入内容)</p>
+      <div class="chart" id="chart-top-keys"></div>
+      <details id="details-keys"></details>
+    </article>
+
+    <article class="card">
+      <h2 id="apps-title">应用输入占比</h2>
+      <p class="card-sub">按前台应用统计的按键分布(条长 = 按键数,标注 = 占比)</p>
+      <div class="chart" id="chart-top-apps"></div>
+      <details id="details-apps"></details>
+    </article>
+
+    <article class="card wide">
+      <h2>键盘热力图</h2>
+      <p class="card-sub">按键频率映射到真实键位,颜色越深次数越多(悬浮键位查看数值)</p>
+      <div id="chart-kbd"></div>
+    </article>
+
+    <article class="card wide">
+      <h2>汇总表</h2>
+      <p class="card-sub">按日 / 周(ISO)/ 月聚合的输入量</p>
+      <div class="tabs" id="tab-row" role="tablist" aria-label="汇总粒度">
+        <button type="button" data-tab="daily">日</button>
+        <button type="button" data-tab="weekly">周</button>
+        <button type="button" data-tab="monthly">月</button>
+      </div>
+      <div id="summary-table"></div>
+    </article>
+  </section>
+
+  <footer class="page-foot">
+    <div id="foot-db"></div>
+    <div class="note" id="foot-privacy"></div>
+  </footer>
+</div>
+
+<script id="report-data" type="application/json">__REPORT_DATA__</script>
+<script>
+(function () {
+  'use strict';
+
+  var DATA = JSON.parse(document.getElementById('report-data').textContent);
+  var HAS_ECHARTS = typeof echarts !== 'undefined';
+  if (!HAS_ECHARTS) { document.getElementById('no-echarts').hidden = false; }
+
+  /* 主题:图表配色与热力图色带随模式切换(值来自 dataviz 调色板的深浅两组) */
+  var THEMES = {
+    light: {
+      ink: '#191919', ink2: '#666666', grid: '#e7e7e7', axis: '#c2c2c2',
+      border: 'rgba(11,11,11,0.10)', s1: '#257de0', s2: '#f47230', tooltipBg: '#ffffff',
+      kbdRamp: ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#257de0', '#1b64be', '#0f4a96', '#0e3d7e'],
+      kbdText: function (idx) { return idx < 3 ? '#191919' : '#ffffff'; }
+    },
+    dark: {
+      ink: '#efefef', ink2: '#9c9c9c', grid: '#303030', axis: '#474747',
+      border: 'rgba(255,255,255,0.10)', s1: '#338ced', s2: '#e76624', tooltipBg: '#191919',
+      kbdRamp: ['#1757ac', '#1b64be', '#2370cd', '#257de0', '#338ced', '#519ced', '#6aabf1', '#9dc8f7'],
+      kbdText: function (idx) { return idx < 4 ? '#ffffff' : '#191919'; }
+    }
+  };
+  var C = {};
+  var mode = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  function applyThemeVars() {
+    var t = THEMES[mode];
+    Object.keys(t).forEach(function (k) { C[k] = t[k]; });
+  }
+  applyThemeVars();
+
+  var current = 'd30';
+  var currentTab = 'daily';
+  var charts = {};
+
+  var fmtCompact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
+  var fmtFull = new Intl.NumberFormat('zh-CN');
+  function fmtC(v) { return fmtCompact.format(v); }
+
+  function fmtDur(sec) {
+    sec = Math.max(0, sec || 0);
+    var h = sec / 3600;
+    if (h >= 1) return h.toFixed(1) + ' 小时';
+    return Math.round(sec / 60) + ' 分钟';
+  }
+
+  /* 键盘热力图:60% ANSI 布局,色带随主题 */
+  var KEY_LAYOUT = [
+    [['`', '`', 1], ['1', '1', 1], ['2', '2', 1], ['3', '3', 1], ['4', '4', 1], ['5', '5', 1],
+     ['6', '6', 1], ['7', '7', 1], ['8', '8', 1], ['9', '9', 1], ['0', '0', 1], ['-', '-', 1],
+     ['=', '=', 1], ['backspace', '⌫', 2]],
+    [['tab', 'Tab', 1.5], ['q', 'Q', 1], ['w', 'W', 1], ['e', 'E', 1], ['r', 'R', 1], ['t', 'T', 1],
+     ['y', 'Y', 1], ['u', 'U', 1], ['i', 'I', 1], ['o', 'O', 1], ['p', 'P', 1], ['[', '[', 1],
+     [']', ']', 1], ['\\', '\\', 1.5]],
+    [['caps_lock', 'Caps', 1.75], ['a', 'A', 1], ['s', 'S', 1], ['d', 'D', 1], ['f', 'F', 1],
+     ['g', 'G', 1], ['h', 'H', 1], ['j', 'J', 1], ['k', 'K', 1], ['l', 'L', 1], [';', ';', 1],
+     ["'", "'", 1], ['enter', 'Enter', 2.25]],
+    [['shift', 'Shift', 2.25], ['z', 'Z', 1], ['x', 'X', 1], ['c', 'C', 1], ['v', 'V', 1],
+     ['b', 'B', 1], ['n', 'N', 1], ['m', 'M', 1], [',', ',', 1], ['.', '.', 1], ['/', '/', 1],
+     ['shift', 'Shift', 2.75]],
+    [['ctrl', 'Ctrl', 1.25], ['cmd', 'Win', 1.25], ['alt', 'Alt', 1.25], ['space', 'Space', 6.25],
+     ['alt', 'Alt', 1.25], ['cmd', 'Win', 1.25], ['menu', '☰', 1.25], ['ctrl', 'Ctrl', 1.5]]
+  ];
+  var ARROW_LAYOUT = [
+    [null, ['up', '↑', 1], null],
+    [['left', '←', 1], ['down', '↓', 1], ['right', '→', 1]]
+  ];
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  /* ---------- 图表 ---------- */
+
+  function getChart(id) {
+    if (!HAS_ECHARTS) return null;
+    if (!charts[id]) { charts[id] = echarts.init(document.getElementById(id)); }
+    return charts[id];
+  }
+
+  function set(id, opt) {
+    var c = getChart(id);
+    if (c) c.setOption(opt, true);
+  }
+
+  function emptyOption(text) {
+    return {
+      graphic: [{
+        type: 'text', left: 'center', top: 'middle',
+        style: { text: text || '该范围暂无数据', fill: C.ink2, fontSize: 13 }
+      }]
+    };
+  }
+
+  function tooltipBase() {
+    return {
+      backgroundColor: C.tooltipBg, borderColor: C.border, borderWidth: 1,
+      textStyle: { color: C.ink, fontSize: 12 },
+      extraCssText: 'box-shadow: 0 2px 8px rgba(0,0,0,0.08); border-radius: 8px; padding: 8px 12px;'
+    };
+  }
+
+  function trendOption(rows, field, color) {
+    var hasData = rows.some(function (r) { return r[field] > 0; });
+    if (!hasData) return emptyOption();
+    return {
+      grid: { left: 8, right: 16, top: 20, bottom: 8, containLabel: true },
+      tooltip: Object.assign(tooltipBase(), {
+        trigger: 'axis',
+        axisPointer: { type: 'line', lineStyle: { color: C.axis, width: 1 } },
+        formatter: function (ps) {
+          var p = ps[0];
+          return '<b>' + fmtFull.format(p.value) + '</b> 次 · ' + esc(p.name);
+        }
+      }),
+      xAxis: {
+        type: 'category',
+        data: rows.map(function (r) { return r.date; }),
+        axisLine: { lineStyle: { color: C.axis, width: 1 } },
+        axisTick: { show: false },
+        axisLabel: { color: C.ink2, fontSize: 11, hideOverlap: true,
+                     formatter: function (v) { return v.slice(5); } }
+      },
+      yAxis: {
+        type: 'value',
+        splitLine: { lineStyle: { color: C.grid, width: 1 } },
+        axisLabel: { color: C.ink2, fontSize: 11, formatter: function (v) { return fmtC(v); } }
+      },
+      series: [{
+        type: 'bar',
+        data: rows.map(function (r) { return r[field]; }),
+        barMaxWidth: 24,
+        itemStyle: { color: color, borderRadius: [4, 4, 0, 0] }
+      }]
+    };
+  }
+
+  /* 排名条形图:items 已按数值降序;label 可选 count 或 pct */
+  function rankOption(items, nameOf, valueOf, labelOf, tooltipOf, hasData) {
+    if (!hasData || !items.length) return emptyOption();
+    return {
+      grid: { left: 8, right: 56, top: 8, bottom: 8, containLabel: true },
+      tooltip: Object.assign(tooltipBase(), {
+        trigger: 'item',
+        formatter: function (p) { return tooltipOf(items[p.dataIndex]); }
+      }),
+      xAxis: { type: 'value', show: false },
+      yAxis: {
+        type: 'category',
+        data: items.map(nameOf),
+        inverse: true,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: C.ink2, fontSize: 11 }
+      },
+      series: [{
+        type: 'bar',
+        data: items.map(valueOf),
+        barMaxWidth: 16,
+        itemStyle: { color: C.s1, borderRadius: [0, 4, 4, 0] },
+        label: {
+          show: true, position: 'right', color: C.ink, fontSize: 11,
+          formatter: function (p) { return labelOf(items[p.dataIndex], p.value); }
+        }
+      }]
+    };
+  }
+
+  /* ---------- 各区块渲染 ---------- */
+
+  function renderKpis(R) {
+    var host = document.getElementById('kpi-row');
+    host.textContent = '';
+    var days = Math.max(R.days, 1);
+    var meters = R.kpis.movePx / DATA.mouseDpi * 0.0254;
+    var dist = meters >= 1000
+      ? fmtC(Math.round(meters / 1000)) + ' km'
+      : meters.toFixed(1) + ' m';
+    var tiles = [
+      { label: '按键总计', value: fmtC(R.kpis.keys), sub: '日均 ' + fmtC(Math.round(R.kpis.keys / days)) + ' 次' },
+      { label: '鼠标点击', value: fmtC(R.kpis.clicks), sub: '日均 ' + fmtC(Math.round(R.kpis.clicks / days)) + ' 次' },
+      { label: '滚轮滚动', value: fmtC(R.kpis.scroll) + ' 格', sub: '日均 ' + fmtC(Math.round(R.kpis.scroll / days)) + ' 格' },
+      { label: '鼠标移动', value: dist, sub: '按 ' + DATA.mouseDpi + ' DPI 折算' },
+      { label: '活跃时长', value: fmtDur(R.kpis.activeSec), sub: '日均 ' + fmtDur((R.kpis.activeSec || 0) / days) }
+    ];
+    tiles.forEach(function (t) {
+      var tile = document.createElement('div');
+      tile.className = 'tile';
+      var l = document.createElement('div'); l.className = 'tile-label'; l.textContent = t.label;
+      var v = document.createElement('div'); v.className = 'tile-value'; v.textContent = t.value;
+      var s = document.createElement('div'); s.className = 'tile-sub'; s.textContent = t.sub;
+      tile.appendChild(l); tile.appendChild(v); tile.appendChild(s);
+      host.appendChild(tile);
+    });
+  }
+
+  function buildTable(headers, numericFrom, rows) {
+    var table = document.createElement('table');
+    var thead = document.createElement('thead');
+    var trh = document.createElement('tr');
+    headers.forEach(function (h, i) {
+      var th = document.createElement('th');
+      th.textContent = h;
+      if (i >= numericFrom) th.className = 'num';
+      trh.appendChild(th);
+    });
+    thead.appendChild(trh);
+    table.appendChild(thead);
+    var tbody = document.createElement('tbody');
+    rows.forEach(function (cells) {
+      var tr = document.createElement('tr');
+      cells.forEach(function (cell, i) {
+        var td = document.createElement('td');
+        td.textContent = cell;
+        if (i >= numericFrom) td.className = 'num';
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    return table;
+  }
+
+  function renderKeyDetails(R) {
+    var host = document.getElementById('details-keys');
+    host.textContent = '';
+    var sum = document.createElement('summary');
+    sum.textContent = '查看数据表';
+    var total = R.kpis.keys;
+    var rows = R.topKeys.map(function (it) {
+      var pct = total ? (it[1] / total * 100).toFixed(1) + '%' : '0.0%';
+      return [it[0], fmtFull.format(it[1]), pct];
+    });
+    host.appendChild(sum);
+    if (rows.length) {
+      host.appendChild(buildTable(['按键', '次数', '占比'], 1, rows));
+    }
+  }
+
+  function renderAppDetails(R) {
+    var host = document.getElementById('details-apps');
+    host.textContent = '';
+    var sum = document.createElement('summary');
+    sum.textContent = '查看数据表';
+    var rows = R.topApps.map(function (a) {
+      return [a.app, fmtFull.format(a.keys), fmtFull.format(a.clicks), a.share.toFixed(1) + '%'];
+    });
+    host.appendChild(sum);
+    if (rows.length) {
+      host.appendChild(buildTable(['应用', '按键', '点击', '按键占比'], 1, rows));
+    }
+  }
+
+  function renderSummary(R) {
+    var host = document.getElementById('summary-table');
+    host.textContent = '';
+    var rows = R.tables[currentTab].map(function (r) {
+      return [
+        r.range ? r.label + '(' + r.range + ')' : r.label,
+        fmtFull.format(r.keys), fmtFull.format(r.clicks),
+        fmtFull.format(r.scroll), fmtFull.format(r.movePx),
+        fmtFull.format(Math.round((r.activeSec || 0) / 60))
+      ];
+    });
+    if (rows.length) {
+      host.appendChild(buildTable(
+        ['期间', '按键', '鼠标点击', '滚轮(格)', '移动(px)', '活跃(分)'], 1, rows
+      ));
+    } else {
+      var p = document.createElement('p');
+      p.className = 'card-sub';
+      p.textContent = '暂无数据';
+      host.appendChild(p);
+    }
+  }
+
+  function renderAll() {
+    var R = DATA.ranges[current];
+
+    document.getElementById('keys-title').textContent = '按键 Top ' + R.topKeys.length;
+    document.getElementById('apps-title').textContent = '应用输入占比';
+    document.getElementById('meta-line').textContent =
+      '数据范围 ' + (DATA.dataStart || '—') + ' 至 ' + (DATA.dataEnd || '—') +
+      ' · 生成于 ' + DATA.generatedAt;
+    document.getElementById('foot-db').textContent = '数据文件:' + DATA.dbPath;
+    document.getElementById('foot-privacy').textContent =
+      '本工具只记录统计量(按键次数 / 点击 / 滚轮 / 移动距离),按' +
+      (DATA.appModeLabel || '进程名') + '分组,不记录输入内容,数据仅存本地。';
+
+    renderKpis(R);
+    set('chart-trend-keys', trendOption(R.trend, 'keys', C.s1));
+    set('chart-trend-clicks', trendOption(R.trend, 'clicks', C.s2));
+
+    var totalKeys = R.kpis.keys;
+    set('chart-top-keys', rankOption(
+      R.topKeys,
+      function (it) { return it[0]; },
+      function (it) { return it[1]; },
+      function (it, v) { return fmtC(v); },
+      function (it) {
+        var pct = totalKeys ? (it[1] / totalKeys * 100).toFixed(1) : '0.0';
+        return '<b>' + fmtFull.format(it[1]) + '</b> 次 · 占 ' + pct + '% · ' + esc(it[0]);
+      },
+      totalKeys > 0
+    ));
+
+    set('chart-top-apps', rankOption(
+      R.topApps,
+      function (a) { return a.app; },
+      function (a) { return a.keys; },
+      function (a) { return a.share.toFixed(1) + '%'; },
+      function (a) {
+        return '<b>' + fmtFull.format(a.keys) + '</b> 次按键 · ' +
+               fmtFull.format(a.clicks) + ' 次点击 · 占 ' + a.share.toFixed(1) + '%';
+      },
+      totalKeys > 0
+    ));
+
+    renderKeyDetails(R);
+    renderAppDetails(R);
+    renderKeyboard(R);
+    renderSummary(R);
+  }
+
+  /* ---------- 键盘热力图 ---------- */
+
+  function makeKey(def, map, max, total) {
+    var d = document.createElement('div');
+    if (!def) {  // 空占位(方向键周边)
+      d.className = 'key spacer';
+      d.style.setProperty('--w', 1);
+      return d;
+    }
+    d.style.setProperty('--w', def[2]);
+    var v = map[def[0]] || 0;
+    if (v > 0 && max > 0) {
+      var idx = Math.min(C.kbdRamp.length - 1, Math.floor(Math.sqrt(v / max) * C.kbdRamp.length));
+      d.className = 'key filled';
+      d.style.background = C.kbdRamp[idx];
+      d.style.color = C.kbdText(idx);  // 浅底用墨色,深底用白色,由主题决定分界
+    } else {
+      d.className = 'key';
+    }
+    d.textContent = def[1];
+    var tip = def[0] + ': ' + fmtFull.format(v) + ' 次' +
+      (total ? ' · ' + (v / total * 100).toFixed(1) + '%' : '');
+    d.title = tip;
+    d.setAttribute('aria-label', tip);
+    return d;
+  }
+
+  function renderKeyboard(R) {
+    var host = document.getElementById('chart-kbd');
+    host.textContent = '';
+    var map = {};
+    (R.keyMap || []).forEach(function (it) { map[it[0]] = it[1]; });
+    var total = R.kpis.keys || 0;
+    var max = 0;
+    (R.keyMap || []).forEach(function (it) { if (it[1] > max) max = it[1]; });
+
+    if (!max) {
+      var empty = document.createElement('p');
+      empty.className = 'card-sub';
+      empty.textContent = '该范围暂无数据';
+      host.appendChild(empty);
+      return;
+    }
+
+    var drawn = {};
+    KEY_LAYOUT.forEach(function (row) { row.forEach(function (k) { if (k) drawn[k[0]] = true; }); });
+    ARROW_LAYOUT.forEach(function (row) { row.forEach(function (k) { if (k) drawn[k[0]] = true; }); });
+    var unmapped = 0;
+    Object.keys(map).forEach(function (name) { if (!drawn[name]) unmapped += map[name]; });
+
+    var legend = document.createElement('div');
+    legend.className = 'kbd-legend';
+    var t1 = document.createElement('span');
+    t1.textContent = '按键次数:';
+    legend.appendChild(t1);
+    C.kbdRamp.forEach(function (c) {
+      var sw = document.createElement('span');
+      sw.className = 'sw';
+      sw.style.background = c;
+      legend.appendChild(sw);
+    });
+    var t2 = document.createElement('span');
+    t2.textContent = '少 → 多(最深 = ' + fmtFull.format(max) + ' 次)';
+    legend.appendChild(t2);
+    host.appendChild(legend);
+
+    var wrap = document.createElement('div');
+    wrap.className = 'kbd-wrap';
+
+    var board = document.createElement('div');
+    board.className = 'kbd-board';
+    KEY_LAYOUT.forEach(function (row) {
+      var r = document.createElement('div');
+      r.className = 'kbd-row';
+      row.forEach(function (k) { r.appendChild(makeKey(k, map, max, total)); });
+      board.appendChild(r);
+    });
+    wrap.appendChild(board);
+
+    var side = document.createElement('div');
+    side.className = 'kbd-side';
+    ARROW_LAYOUT.forEach(function (row) {
+      var r = document.createElement('div');
+      r.className = 'kbd-row';
+      row.forEach(function (k) { r.appendChild(makeKey(k, map, max, total)); });
+      side.appendChild(r);
+    });
+    wrap.appendChild(side);
+
+    host.appendChild(wrap);
+
+    if (unmapped > 0) {
+      var note = document.createElement('div');
+      note.className = 'kbd-note';
+      note.textContent = '未绘制键位(F1–F12、导航区、程序名等未识别键名)共 ' +
+        fmtFull.format(unmapped) + ' 次,占总按键 ' +
+        (total ? (unmapped / total * 100).toFixed(1) : '0.0') + '%。';
+      host.appendChild(note);
+    }
+  }
+
+  /* ---------- 控件 ---------- */
+
+  function wireRow(rowId, attrName, apply) {
+    var btns = Array.prototype.slice.call(document.querySelectorAll('#' + rowId + ' button'));
+    btns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        btns.forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+        apply(b.getAttribute(attrName));
+      });
+    });
+    return btns;
+  }
+
+  /* 范围按钮按数据动态生成(支持自定义范围的单切片) */
+  var RANGE_KEYS = Object.keys(DATA.ranges);
+  var rangeRow = document.getElementById('range-row');
+  var rangeBtns = RANGE_KEYS.map(function (key) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.range = key;
+    b.textContent = DATA.ranges[key].label || key;
+    b.addEventListener('click', function () {
+      current = key;
+      rangeBtns.forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+      renderAll();
+    });
+    rangeRow.appendChild(b);
+    return b;
+  });
+  current = RANGE_KEYS.indexOf('d30') >= 0 ? 'd30' : RANGE_KEYS[0];
+  rangeBtns.forEach(function (b) {
+    b.setAttribute('aria-pressed', b.dataset.range === current ? 'true' : 'false');
+  });
+  if (RANGE_KEYS.length === 1) { rangeRow.style.display = 'none'; }  // 单一自定义范围,筛选无意义
+
+  var tabBtns = wireRow('tab-row', 'data-tab', function (v) {
+    currentTab = v;
+    renderSummary(DATA.ranges[current]);
+  });
+  tabBtns.forEach(function (b) {
+    b.setAttribute('aria-pressed', b.getAttribute('data-tab') === currentTab ? 'true' : 'false');
+  });
+
+  /* 主题切换:换 CSS 变量 + 图表配色,并重渲染全部图表 */
+  var themeBtn = document.getElementById('theme-toggle');
+  function syncThemeBtn() {
+    themeBtn.textContent = mode === 'dark' ? '☀️ 浅色' : '🌙 深色';
+  }
+  themeBtn.addEventListener('click', function () {
+    mode = mode === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', mode);
+    try { localStorage.setItem('it-theme', mode); } catch (e) { /* 隐身模式等 */ }
+    applyThemeVars();
+    syncThemeBtn();
+    renderAll();
+  });
+  syncThemeBtn();
+
+  window.addEventListener('resize', function () {
+    Object.keys(charts).forEach(function (k) { charts[k].resize(); });
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>
